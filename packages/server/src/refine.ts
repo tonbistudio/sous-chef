@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Transcript, Word } from "@sous-chef/core";
+import { DEFAULT_LANGUAGE, type Transcript, type Word } from "@sous-chef/core";
 
 /**
  * Speech-to-text word times are approximate: a word's end is often marked
@@ -11,6 +11,8 @@ import type { Transcript, Word } from "@sous-chef/core";
  * into a neighbouring word. The engine's own transcript file is left as it is;
  * the adjusted copy lives in the project's cache.
  */
+/** What an unwritten hesitation is shown as, for the languages that have a filler list. */
+const GUESSES: Record<string, string> = { en: "uh?", ja: "えー?" };
 const FRAME_S = 0.01;
 const MAX_TAIL_US = 400_000;
 const MAX_LEAD_US = 250_000;
@@ -105,8 +107,11 @@ export function refineWords(words: Word[], levels: Float32Array): Word[] {
  * than the room, and adds each as an unsure "uh?" so it shows in the
  * transcript and the rough cut can offer to remove it.
  */
-export function unheardFillers(words: Word[], levels: Float32Array): Word[] {
-  if (!levels.length || words.length < 2) return [];
+export function unheardFillers(words: Word[], levels: Float32Array, language = DEFAULT_LANGUAGE): Word[] {
+  // The guess is written as the language's own hesitation, so the rough cut recognises it. A language
+  // without a filler list gets none: an English "uh" does not belong in its transcript.
+  if (!Object.hasOwn(GUESSES, language) || !levels.length || words.length < 2) return [];
+  const guess = GUESSES[language]!;
   const sorted = Float32Array.from(levels).sort();
   const speech = sorted[Math.floor(sorted.length * 0.9)]!;
   const quiet = quietLevel(levels);
@@ -137,7 +142,7 @@ export function unheardFillers(words: Word[], levels: Float32Array): Word[] {
       // An "um" is a sustained voiced sound: not a click (too short) and not a sentence (too long).
       if (lenUs >= 150_000 && lenUs <= 900_000 && peak >= loud) {
         const startUs = Math.round(f * FRAME_S * 1e6);
-        out.push({ id: `f${Math.round(startUs / 1000)}`, text: "uh?", startUs, endUs: startUs + Math.round(lenUs), conf: 0.2, guessed: true });
+        out.push({ id: `f${Math.round(startUs / 1000)}`, text: guess, startUs, endUs: startUs + Math.round(lenUs), conf: 0.2, guessed: true });
       }
       f = g;
     }
@@ -154,7 +159,7 @@ export async function refined(projectDir: string, mediaId: string, transcript: T
     if (!existsSync(wav)) return transcript;
     const { levels } = frameLevels(await readFile(wav));
     const words = refineWords(transcript.words, levels);
-    const fillers = unheardFillers(words, levels);
+    const fillers = unheardFillers(words, levels, transcript.language);
     const result: Transcript = { ...transcript, words: [...words, ...fillers].sort((x, y) => x.startUs - y.startUs) };
     await mkdir(path.dirname(cached), { recursive: true });
     await writeFile(cached, JSON.stringify(result), "utf8");

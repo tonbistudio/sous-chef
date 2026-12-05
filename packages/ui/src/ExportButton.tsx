@@ -4,6 +4,8 @@ import { api, type ExportJob } from "./api";
 import { bytes, clock } from "./time";
 import type { Editor } from "./useEditor";
 
+const ENCODER_NAMES: Record<string, string> = { h264_nvenc: "graphics card", h264_videotoolbox: "Mac hardware (VideoToolbox)", libx264: "processor" };
+
 /** Starts an export and shows its progress. The export runs in the edit server, so closing this window does not stop it. */
 export function ExportButton({ editor }: { editor: Editor }) {
   const [job, setJob] = useState<ExportJob | null>(null);
@@ -50,7 +52,7 @@ export function ExportButton({ editor }: { editor: Editor }) {
             </header>
             <div className="export-body">
               <div className="bar"><i style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
-              <p className="dim">{clock(job.durationUs, 0)} of video · revision {job.revision} · {job.encoder === "h264_nvenc" ? "graphics card" : "processor"} encoding</p>
+              <p className="dim">{clock(job.durationUs, 0)} of video · revision {job.revision} · {Object.hasOwn(ENCODER_NAMES, job.encoder) ? ENCODER_NAMES[job.encoder] : job.encoder} encoding</p>
               {job.state === "done" && (
                 <p>
                   Saved to <span className="path">{job.outPath}</span>

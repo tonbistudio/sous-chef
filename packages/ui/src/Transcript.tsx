@@ -1,4 +1,4 @@
-import { itemAt, pacing, proposedRanges, removeItemsOps, restoreItemsOps, searchSequence, sourceToTimeline, timelineToSource, type SeqItem } from "@sous-chef/core";
+import { itemAt, joinWords, pacing, proposedRanges, removeItemsOps, restoreItemsOps, searchSequence, sourceToTimeline, timelineToSource, type SeqItem } from "@sous-chef/core";
 import { ProposalBar } from "./ProposalBar";
 import { api } from "./api";
 import { askHermes } from "./Publish";
@@ -153,7 +153,7 @@ export function Transcript({ editor }: { editor: Editor }) {
   const describe = () => {
     const words = picked.filter((i) => i.kind === "word").map((i) => i.text);
     if (!words.length) return "a pause";
-    const text = words.length <= 6 ? words.join(" ") : `${words.slice(0, 3).join(" ")} … ${words.slice(-2).join(" ")}`;
+    const text = words.length <= 6 ? joinWords(words) : `${joinWords(words.slice(0, 3))} … ${joinWords(words.slice(-2))}`;
     return `"${text}"`;
   };
 

@@ -8,7 +8,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { EditError, timelineToSource, captionCues, fillSettings, slicePlan, toSrt, type Transcripts } from "@sous-chef/core";
+import { EditError, timelineToSource, captionCues, fillSettings, parseLanguage, slicePlan, toSrt, type Transcripts } from "@sous-chef/core";
 import { cutExcerpt, grabFrame, mimeFor } from "./media.js";
 import { cleanPublicUrl, createKey, readRemote, RemoteDoor, revokeKey, updateRemote, type RemoteState } from "./remote.js";
 import { testChatAgent } from "./agentRemote.js";
@@ -728,14 +728,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (what === "transcribe" && method === "POST") {
         if (!sidecarPython()) throw new HttpError(503, "Transcription is not set up on this computer. See sidecar/README.md.", "not_ready");
         if (jobs.running(p.id, "transcribe")) throw new HttpError(409, "A transcription is already running for this project", "conflict");
-        const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
+        const sent: unknown = await readJson(req).catch(() => null);
+        const body = (sent && typeof sent === "object" ? sent : {}) as Record<string, unknown>;
+        const language = body.language === undefined ? (await readPreferences()).transcribeLanguage : parseLanguage(body.language);
+        if (!language) throw new HttpError(400, 'language must be a language code such as "en" or "ja"', "invalid");
         const have = new Set(body.redo ? [] : await listTranscripts(p.dir));
         const wanted = Array.isArray(body.mediaIds) ? new Set(body.mediaIds as string[]) : null;
         const items = p.project.media
           .filter((m) => m.probe.hasAudio && (!wanted || wanted.has(m.id)) && !have.has(m.id))
           .map((m) => ({ mediaId: m.id, file: p.mediaPath(m) }));
         if (!items.length) return sendJson(res, 200, { job: null, message: "Everything is already transcribed" });
-        const job = jobs.start("transcribe", p.id, `Transcribe ${items.length} file${items.length === 1 ? "" : "s"}`, (h) => transcribeMedia(p.dir, items, h));
+        const job = jobs.start("transcribe", p.id, `Transcribe ${items.length} file${items.length === 1 ? "" : "s"}`, (h) => transcribeMedia(p.dir, items, h, language));
         return sendJson(res, 200, { job });
       }
       if (what === "transcripts" && method === "GET") {

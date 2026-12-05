@@ -96,6 +96,16 @@ function SettingsPanel({ editor, onRemote }: { editor: Editor; onRemote: () => v
         <span>Read Hermes's replies aloud</span>
       </label>
 
+      <h3>Transcription</h3>
+      <label className="set-row" title="The language spoken in your takes. Applies to takes transcribed from now on, in every project.">
+        <span>Language</span>
+        <select value={prefs?.transcribeLanguage ?? "en"} disabled={!prefs} onChange={(e) => save({ transcribeLanguage: e.target.value })}>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          {prefs && !["en", "ja"].includes(prefs.transcribeLanguage) && <option value={prefs.transcribeLanguage}>{prefs.transcribeLanguage}</option>}
+        </select>
+      </label>
+
       <h3>New projects</h3>
       <label className="set-row">
         <span>Projects folder</span>

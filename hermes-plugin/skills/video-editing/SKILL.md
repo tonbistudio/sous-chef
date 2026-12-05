@@ -49,7 +49,10 @@ goes with them and a short breath is left, so cuts do not sound clipped.
 `{op: "words.restore", from, to}` brings words back. Indexes are only valid
 for the revision you read them at: after any edit, read again. Use `search`
 to find a phrase the user quotes. If there is no transcript yet, call
-`transcribe`, poll `status` until the job is done, then read.
+`transcribe`, poll `status` until the job is done, then read. Takes are
+transcribed in the owner's transcription language; pass `language` (`"en"`,
+`"ja"`, any WhisperX code) when a take is in another, and `redo: true` to
+replace a transcript made in the wrong one.
 
 **Do the first pass.** When the user asks for a rough cut, a tidy-up, or to
 "take out the dead air", call `suggest` with `action: "rough_cut"`. It works

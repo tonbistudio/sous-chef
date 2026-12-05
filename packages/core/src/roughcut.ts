@@ -1,3 +1,4 @@
+import { BREAK_MARK, fillerSet, hasCjk, JA_PARTICLES, joinWords, normWord, SENTENCE_END } from "./language.js";
 import { sequence, type SeqItem, type Transcripts } from "./transcript.js";
 import type { Clip, Op, Project, RemovedWhy, Us } from "./types.js";
 
@@ -15,7 +16,8 @@ export interface RoughCutOptions {
   maxSilenceUs: Us;
   /** What a trimmed pause is left at. */
   keepSilenceUs: Us;
-  fillers: string[];
+  /** Cut these words as fillers instead of the list for each take's language. */
+  fillers?: string[];
   silences: boolean;
   removeFillers: boolean;
   retakes: boolean;
@@ -31,7 +33,6 @@ export interface RoughCutOptions {
 export const ROUGH_CUT_DEFAULTS: RoughCutOptions = {
   maxSilenceUs: 1_500_000,
   keepSilenceUs: 800_000,
-  fillers: ["um", "uh", "uhm", "umm", "er", "erm", "ah", "hmm", "mm", "mhm"],
   silences: true,
   removeFillers: true,
   retakes: true,
@@ -52,20 +53,18 @@ export interface Suggestion {
   ops: Op[];
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
 const quote = (items: SeqItem[]) => {
   const words = items.filter((i) => i.kind === "word").map((i) => i.text);
-  return words.length <= 8 ? words.join(" ") : `${words.slice(0, 4).join(" ")} … ${words.slice(-3).join(" ")}`;
+  return words.length <= 8 ? joinWords(words) : `${joinWords(words.slice(0, 4))} … ${joinWords(words.slice(-3))}`;
 };
 
 const STUTTER = new Set("the a an to and of in is it i we you that this so but for on with if or then at as be".split(" "));
 
-const ENDS = /[.!?]["')\]]?$/;
 /** True when a word begins a sentence or follows a real pause. */
 function startsLine(words: W[], k: number): boolean {
   const prev = words[k - 1];
   if (!prev || prev.item.clipId !== words[k]!.item.clipId) return true;
-  return ENDS.test(prev.item.text) || words[k]!.item.startUs - prev.item.endUs >= 400_000;
+  return SENTENCE_END.test(prev.item.text) || words[k]!.item.startUs - prev.item.endUs >= 400_000;
 }
 
 interface W {
@@ -89,7 +88,7 @@ function findRetakes(words: W[]): [number, number][] {
     let found: [number, number] | null = null;
     const limit = Math.min(words.length - 1, k + 25);
     for (let j = k + 1; j <= limit && !found; j++) {
-      if (words[j]!.key !== words[k]!.key || !words[k]!.key) continue;
+      if (words[j]!.key !== words[k]!.key || !words[k]!.key || JA_PARTICLES.has(words[k]!.key)) continue;
       if (words[j]!.item.clipId !== words[k]!.item.clipId) break;
       let n = 0;
       while (j + n < words.length && k + n < j && words[k + n]!.key === words[j + n]!.key) n++;
@@ -99,9 +98,11 @@ function findRetakes(words: W[]): [number, number][] {
       // A doubled joining word is a stutter; a doubled content word is usually emphasis ("very very").
       if (gap === 1 && !STUTTER.has(words[k]!.key)) continue;
       if (n < need) continue;
+      // Japanese words are short, so a few of them recur by chance: part of an attempt must be worth four characters.
+      if (n < gap && hasCjk(words[k]!.key) && words.slice(k, k + n).reduce((len, w) => len + w.key.length, 0) < 4) continue;
       // An attempt that ends as a finished sentence is usually not a flub: "what this is. This is ..." or two
       // sentences built alike. It only counts when the whole sentence is said again, word for word, from its start.
-      if (ENDS.test(words[j - 1]!.item.text) && !(n === gap && startsLine(words, k))) continue;
+      if (SENTENCE_END.test(words[j - 1]!.item.text) && !(n === gap && startsLine(words, k))) continue;
       found = [k, j - 1];
     }
     if (found) {
@@ -112,11 +113,26 @@ function findRetakes(words: W[]): [number, number][] {
   return out;
 }
 
+/** Whether the k-th kept word is a hesitation in the language of its take. */
+function isFiller(words: W[], k: number, transcripts: Transcripts, override: Set<string> | null): boolean {
+  const { item, key } = words[k]!;
+  if (override) return override.has(key);
+  const set = fillerSet(transcripts[item.mediaId]?.language);
+  if (set.always.includes(key)) return true;
+  if (!set.setOff.includes(key)) return false;
+  const prev = words[k - 1]?.item;
+  const next = words[k + 1]?.item;
+  const apart = (a: SeqItem, b: SeqItem) => a.clipId !== b.clipId || b.startUs - a.endUs >= 300_000;
+  const before = !prev || BREAK_MARK.test(prev.text) || apart(prev, item);
+  const after = !next || BREAK_MARK.test(item.text) || apart(item, next);
+  return before && after;
+}
+
 /** Suggestions for one project, in play order. */
 export function roughCut(project: Project, transcripts: Transcripts, options: Partial<RoughCutOptions> = {}): Suggestion[] {
   const o = { ...ROUGH_CUT_DEFAULTS, ...options };
   const seq = sequence(project, transcripts);
-  const fillers = new Set(o.fillers.map(norm));
+  const override = o.fillers ? new Set(o.fillers.map(normWord)) : null;
   const out: Suggestion[] = [];
   const taken = new Set<number>();
   let n = 0;
@@ -124,7 +140,7 @@ export function roughCut(project: Project, transcripts: Transcripts, options: Pa
 
   const words: W[] = [];
   seq.forEach((item, i) => {
-    if (item.kind === "word" && !item.removed) words.push({ i, item, key: norm(item.text) });
+    if (item.kind === "word" && !item.removed) words.push({ i, item, key: normWord(item.text) });
   });
 
   const cutWords = (first: number, last: number, why: RemovedWhy): { op: Op; savedUs: Us } | null => {
@@ -183,8 +199,8 @@ export function roughCut(project: Project, transcripts: Transcripts, options: Pa
   }
 
   if (o.removeFillers) {
-    for (const w of words) {
-      if (taken.has(w.i) || !fillers.has(w.key)) continue;
+    for (const [k, w] of words.entries()) {
+      if (taken.has(w.i) || !isFiller(words, k, transcripts, override)) continue;
       const cut = cutWords(w.i, w.i, "filler");
       if (!cut) continue;
       taken.add(w.i);

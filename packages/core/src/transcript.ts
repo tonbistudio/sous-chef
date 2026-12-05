@@ -1,4 +1,5 @@
 import { clipDurationUs, keptRanges } from "./compile.js";
+import { hasCjk, normWord } from "./language.js";
 import type { Clip, Op, Project, RemovedWhy, Us } from "./types.js";
 
 /** One word as the speech engine heard it. Never edited; fixes live in the project. */
@@ -16,6 +17,8 @@ export interface Transcript {
   schema: number;
   engine: string;
   model: string;
+  /** WhisperX language code; absent on transcripts made before it could be chosen (English). */
+  language?: string;
   words: Word[];
   /** Stretches with no sound, measured from the audio. */
   silences: [Us, Us][];
@@ -251,18 +254,29 @@ export function itemAt(seq: SeqItem[], clipId: string, srcUs: Us): number {
   return best;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
-
 /** Finds a phrase in the sequence. Returns [first, last] index pairs. */
 export function searchSequence(seq: SeqItem[], phrase: string, includeRemoved = true): [number, number][] {
-  const want = phrase.split(/\s+/).map(norm).filter(Boolean);
+  const want = phrase.split(/\s+/).map(normWord).filter(Boolean);
   if (!want.length) return [];
   const words = seq.map((it, i) => ({ it, i })).filter((x) => x.it.kind === "word" && (includeRemoved || !x.it.removed));
   const hits: [number, number][] = [];
+  if (hasCjk(phrase)) {
+    // Written without spaces, so where one word ends is the engine's choice: match across the characters.
+    let text = "";
+    const owner: number[] = [];
+    for (const w of words) {
+      const t = normWord(w.it.text);
+      for (let k = 0; k < t.length; k++) owner.push(w.i);
+      text += t;
+    }
+    const needle = want.join("");
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) hits.push([owner[at]!, owner[at + needle.length - 1]!]);
+    return hits;
+  }
   for (let k = 0; k + want.length <= words.length; k++) {
     let ok = true;
     for (let j = 0; j < want.length; j++) {
-      const have = norm(words[k + j]!.it.text);
+      const have = normWord(words[k + j]!.it.text);
       // The last word may be a prefix, so a search matches as you type.
       if (j === want.length - 1 ? !have.startsWith(want[j]!) : have !== want[j]) {
         ok = false;

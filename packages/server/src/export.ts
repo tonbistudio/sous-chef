@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { cameraPieces, hasBurnIn, layerBoxes, movesOf, toAss, type CameraPiece, type Cue, type OverlaySpan, type Plan, type Segment, type Settings } from "@sous-chef/core";
+import { bestEncoder, ENCODERS, type Encoder } from "./encoder.js";
 
 /**
  * Export: turns a compiled plan into a finished video with ffmpeg.
@@ -30,7 +31,7 @@ const LONG_SEGMENT_US = 60_000_000;
 /** Length of the crossfade where two pieces of sound meet at a cut. */
 const XFADE_S = 0.024;
 
-export type Encoder = "h264_nvenc" | "libx264";
+export type { Encoder } from "./encoder.js";
 
 export interface ExportOptions {
   encoder: Encoder;
@@ -87,11 +88,8 @@ const secs = (us: number) => (us / 1_000_000).toFixed(6);
 const n = (v: number) => (Math.abs(v) < 1e-12 ? "0" : v.toFixed(9).replace(/\.?0+$/, ""));
 
 function videoArgs(o: ExportOptions, fps: number): string[] {
-  const q = String(o.quality ?? 21);
   const gop = String(Math.round(fps * 2));
-  return o.encoder === "h264_nvenc"
-    ? ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0", "-g", gop, "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
-    : ["-c:v", "libx264", "-preset", "veryfast", "-crf", q, "-g", gop, "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
+  return [...ENCODERS[o.encoder].export(o.quality ?? 21), "-g", gop, "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
 }
 
 /** A stretch of one segment's picture with one camera description. */
@@ -617,21 +615,6 @@ function filterFileFlag(): Promise<string[]> {
   return filterFlag;
 }
 
-let nvenc: Promise<boolean> | null = null;
-/** Whether the graphics card can encode. Tried once with a real one-frame encode, because being listed is not proof. */
-export function hasNvenc(): Promise<boolean> {
-  nvenc ??= new Promise((resolve) => {
-    const child = spawn(
-      "ffmpeg",
-      ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
-      { windowsHide: true, stdio: "ignore" },
-    );
-    child.on("error", () => resolve(false));
-    child.on("close", (code) => resolve(code === 0));
-  });
-  return nvenc;
-}
-
 export class Exporter {
   private jobs = new Map<string, ExportJob>();
   /** The ffmpeg runs of each export: parts render side by side, so there can be several. */
@@ -664,7 +647,7 @@ export class Exporter {
       outPath,
       state: "running",
       progress: 0,
-      encoder: ex.encoder ?? ((await hasNvenc()) ? "h264_nvenc" : "libx264"),
+      encoder: ex.encoder ?? (await bestEncoder()),
       durationUs: plan.durationUs,
       startedAt: Date.now(),
     };

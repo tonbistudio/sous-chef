@@ -1,4 +1,5 @@
 import { sourceToTimeline, type OverlaySpan, type Plan } from "./compile.js";
+import { joinWords, SENTENCE_END, textWidth } from "./language.js";
 import { fillSettings } from "./project.js";
 import { sequence, type Transcripts } from "./transcript.js";
 import type { Project, Settings, Us } from "./types.js";
@@ -58,15 +59,15 @@ export function captionCues(project: Project, transcripts: Transcripts, plan: Pl
   let cur: typeof words = [];
   const flush = () => {
     if (!cur.length) return;
-    const text = cur.map((w) => w.text).join(" ");
+    const text = joinWords(cur.map((w) => w.text));
     cues.push({ startUs: cur[0]!.a, endUs: cur[cur.length - 1]!.b, text: style.uppercase ? text.toUpperCase() : text });
     cur = [];
   };
   for (const w of words) {
     const last = cur[cur.length - 1];
     if (last) {
-      const chars = cur.reduce((n, x) => n + x.text.length + 1, 0) + w.text.length;
-      const sentenceEnd = /[.!?]["')\]]?$/.test(last.text) && cur.length >= 3;
+      const chars = cur.reduce((n, x) => n + textWidth(x.text) + 1, 0) + textWidth(w.text);
+      const sentenceEnd = SENTENCE_END.test(last.text) && cur.length >= 3;
       if (w.a - last.b > BREAK_GAP_US || w.clipId !== last.clipId || cur.length >= maxWords || chars > MAX_CHARS || sentenceEnd) flush();
     }
     cur.push(w);

@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_LANGUAGE, parseLanguage } from "@sous-chef/core";
 import { homeDir } from "./connect.js";
 
 /**
  * What the editor keeps between projects, in the app's home folder:
  *
- *  - preferences.json: the owner's defaults for new projects (speed).
+ *  - preferences.json: the owner's defaults for new projects (speed) and the transcription language.
  *  - library/memory.md: what the agent has learned about how the owner edits,
  *    written by the agent and readable and editable by the owner.
  *  - library/templates/*.json: reusable pieces of a timeline (an intro, a
@@ -25,11 +26,13 @@ export interface Preferences {
   hermesProfile: string;
   /** Loudness new projects level to on export, in LUFS; null: new projects do not level. */
   newProjectLufs: number | null;
+  /** WhisperX language code that takes are transcribed in unless the request names another. */
+  transcribeLanguage: string;
 }
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-const DEFAULT_PREFS: Preferences = { newProjectSpeed: 1, newProjectLufs: null, hermesProfile: "", projectsFolder: path.join(os.homedir(), "Documents", "Sous Chef") };
+const DEFAULT_PREFS: Preferences = { transcribeLanguage: DEFAULT_LANGUAGE, newProjectSpeed: 1, newProjectLufs: null, hermesProfile: "", projectsFolder: path.join(os.homedir(), "Documents", "Sous Chef") };
 
 export function libraryDir(): string {
   return path.join(homeDir(), "library");
@@ -60,6 +63,7 @@ export async function readPreferences(): Promise<Preferences> {
   const lufs = saved.newProjectLufs === null || saved.newProjectLufs === undefined ? null : Number(saved.newProjectLufs);
   return {
     ...DEFAULT_PREFS, hermesProfile: profile, projectsFolder: folder.replace(/\\/g, "/"),
+    ...(parseLanguage(saved.transcribeLanguage) ? { transcribeLanguage: parseLanguage(saved.transcribeLanguage)! } : {}),
     ...(speed >= 0.25 && speed <= 4 ? { newProjectSpeed: speed } : {}),
     ...(lufs !== null && lufs >= -30 && lufs <= -8 ? { newProjectLufs: lufs } : {}),
   };
@@ -76,6 +80,11 @@ export async function writePreferences(patch: Partial<Preferences>): Promise<Pre
     const v = patch.newProjectLufs === null ? null : Number(patch.newProjectLufs);
     if (v !== null && !(v >= -30 && v <= -8)) throw new Error("newProjectLufs must be between -30 and -8, or null");
     next.newProjectLufs = v;
+  }
+  if (patch.transcribeLanguage !== undefined) {
+    const code = parseLanguage(patch.transcribeLanguage);
+    if (!code) throw new Error('transcribeLanguage must be a language code such as "en" or "ja"');
+    next.transcribeLanguage = code;
   }
   if (patch.projectsFolder !== undefined) {
     if (typeof patch.projectsFolder !== "string" || !path.isAbsolute(patch.projectsFolder)) throw new Error("projectsFolder must be an absolute folder path");

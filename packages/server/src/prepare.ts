@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Media } from "@sous-chef/core";
-import { hasNvenc } from "./export.js";
+import { bestEncoder, ENCODERS } from "./encoder.js";
 import type { JobHandle } from "./jobs.js";
 
 /**
@@ -87,9 +87,7 @@ async function buildProxy(file: string, out: string, m: Media, handle: JobHandle
   const tmp = out.replace(/\.mp4$/, ".part.mp4");
   const fps = m.probe.fps && m.probe.fps > 0 ? m.probe.fps : 60;
   const gop = String(Math.max(6, Math.round(fps / 4)));
-  const video = (await hasNvenc())
-    ? ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "27", "-b:v", "0", "-bf", "0"]
-    : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-bf", "0"];
+  const video = ENCODERS[await bestEncoder()].proxy;
   await ffmpeg(
     ["-y", "-reinit_filter", "0", "-i", file, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(1080,ih)'", ...video, "-g", gop, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", tmp],
     handle,

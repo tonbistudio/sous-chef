@@ -17,23 +17,52 @@ import sys
 import time
 
 
-FILLER_PROMPT = "Um, so, uh, I was, like, thinking that, um, we could, uh, you know, try it. Hmm, uh, okay. Um."
+FILLER_PROMPTS = {
+    "en": "Um, so, uh, I was, like, thinking that, um, we could, uh, you know, try it. Hmm, uh, okay. Um.",
+    "ja": "えー、今日は、あのー、えっと、設定を、その、開いてみます。えーと、まあ、うーん、はい。えー。",
+}
+# WhisperX times these one character at a time and drops the spaces between any Latin words.
+LANGUAGES_WITHOUT_SPACES = {"ja", "zh"}
+
+
+def spaced_words(segment):
+    """Positions in a segment's word list that had a space before them in the text."""
+    found, index, gap = set(), 0, False
+    words = [(w.get("word") or "").strip() for w in segment.get("words", [])]
+    words = [w for w in words if w]
+    text, at = segment.get("text") or "", 0
+    while index < len(words) and at < len(text):
+        if text[at].isspace():
+            gap, at = True, at + 1
+            continue
+        if text.startswith(words[index], at):
+            if gap:
+                found.add(index)
+            at += len(words[index])
+            index += 1
+        else:
+            at += 1
+        gap = False
+    return found
 
 
 def say(**event):
     print(json.dumps(event), flush=True)
 
 
-def to_words(aligned):
+def to_words(aligned, language="en"):
     """Flat word list in microseconds. Words the aligner could not time (often
     numbers) are placed between their neighbours so no text goes missing."""
     raw = []
     for seg_index, seg in enumerate(aligned.get("segments", [])):
+        spaced = spaced_words(seg) if language in LANGUAGES_WITHOUT_SPACES else set()
+        index = 0
         for w in seg.get("words", []):
             text = (w.get("word") or "").strip()
             if text:
-                raw.append({"text": text, "start": w.get("start"), "end": w.get("end"), "conf": w.get("score"),
+                raw.append({"text": text, "spaced": index in spaced, "start": w.get("start"), "end": w.get("end"), "conf": w.get("score"),
                             "seg": seg_index, "seg_start": seg.get("start"), "seg_end": seg.get("end")})
+                index += 1
     n = len(raw)
     i = 0
     while i < n:
@@ -63,6 +92,8 @@ def to_words(aligned):
             item["conf"] = round(float(w["conf"]), 3)
         if w.get("guessed"):
             item["guessed"] = True
+        if w["spaced"]:
+            item["spaced"] = True
         words.append(item)
     return words
 
@@ -81,7 +112,8 @@ def main():
     language = job.get("language", "en")
     # Whisper tidies speech up and drops "um" and "uh" unless the text it is primed with has them.
     # A prompt full of fillers makes it write them down, so they can be cut.
-    prompt = job.get("prompt", FILLER_PROMPT)
+    # A language without a prompt here is transcribed unprimed: an English prompt would pull it toward English.
+    prompt = job.get("prompt", FILLER_PROMPTS.get(language, ""))
     asr_options = {"initial_prompt": prompt} if prompt else {}
     model = whisperx.load_model(model_name, device, compute_type=compute, language=language, download_root=os.environ.get("HF_HOME"), asr_options=asr_options)
     align_model, metadata = whisperx.load_align_model(language_code=language, device=device, model_dir=os.environ.get("HF_HOME"))
@@ -93,7 +125,7 @@ def main():
             raw = model.transcribe(item["audio"], batch_size=8 if device == "cuda" else 2, language=language)
             say(event="aligning", index=index)
             aligned = whisperx.align(raw["segments"], align_model, metadata, item["audio"], device, return_char_alignments=False)
-            words = to_words(aligned)
+            words = to_words(aligned, language)
             out = {"schema": 1, "engine": "whisperx", "model": model_name, "language": language, "device": device,
                    "seconds": round(time.perf_counter() - t, 2), "words": words}
             tmp = item["out"] + ".tmp"

@@ -196,6 +196,8 @@ export interface Prefs {
   projectsFolder: string;
   /** Loudness new projects level to on export; null: off. */
   newProjectLufs: number | null;
+  /** WhisperX language code takes are transcribed in. */
+  transcribeLanguage: string;
 }
 
 /** Settings → Remote agents. */

@@ -11,3 +11,4 @@ export * from "./captions.js";
 export * from "./layout.js";
 export * from "./templates.js";
 export * from "./pacing.js";
+export * from "./language.js";

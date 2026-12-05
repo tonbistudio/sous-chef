@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { homeDir } from "./connect.js";
-import type { Transcript } from "@sous-chef/core";
+import { DEFAULT_LANGUAGE, groupJapaneseWords, type Transcript, type Word } from "@sous-chef/core";
 import { refined } from "./refine.js";
 import type { JobHandle } from "./jobs.js";
 
@@ -111,11 +111,27 @@ export async function listTranscripts(projectDir: string): Promise<string[]> {
   return names.filter((n) => n.endsWith(".words.json")).map((n) => n.slice(0, -".words.json".length));
 }
 
+/** Ends a word where a measured silence begins inside it and lasts to its end. */
+function endBeforeSilence(words: Word[], silences: Transcript["silences"]): Word[] {
+  return words.map((w) => {
+    const quiet = silences.find(([a, b]) => a >= w.startUs + 60_000 && a < w.endUs && b >= w.endUs - 100_000);
+    return quiet ? { ...w, endUs: quiet[0] } : w;
+  });
+}
+
+/** The transcript file made from what the sidecar wrote and the silences measured in the audio. */
+export function finalTranscript(raw: Omit<Transcript, "silences">, silences: Transcript["silences"]): Transcript {
+  // WhisperX times Japanese one character at a time, and stretches the last character or mark before
+  // a pause across it. Editing and the rough cut need words, and need the pause to show.
+  const words = raw.language === "ja" ? endBeforeSilence(groupJapaneseWords(raw.words), silences) : raw.words;
+  return { ...raw, words, silences };
+}
+
 /**
  * Transcribes media files into word lists. One Python process handles the
  * whole batch, so the models are loaded once.
  */
-export async function transcribeMedia(projectDir: string, items: { mediaId: string; file: string }[], handle: JobHandle): Promise<{ done: string[]; failed: Record<string, string> }> {
+export async function transcribeMedia(projectDir: string, items: { mediaId: string; file: string }[], handle: JobHandle, language = DEFAULT_LANGUAGE): Promise<{ done: string[]; failed: Record<string, string> }> {
   const python = sidecarPython();
   if (!python) throw new Error("Transcription is not set up on this computer. See sidecar/README.md.");
   const audioDir = path.join(projectDir, "cache", "audio");
@@ -134,7 +150,7 @@ export async function transcribeMedia(projectDir: string, items: { mediaId: stri
   }
 
   const jobFile = path.join(audioDir, `job-${handle.job.id}.json`);
-  await writeFile(jobFile, JSON.stringify({ items: jobItems, model: "large-v3-turbo", language: "en", hfHome: readConfig().hfHome }), "utf8");
+  await writeFile(jobFile, JSON.stringify({ items: jobItems, model: "large-v3-turbo", language, hfHome: readConfig().hfHome }), "utf8");
   const done: string[] = [];
   const failed: Record<string, string> = {};
   // The server may itself have been started from another Python's environment; do not let that leak in.
@@ -173,7 +189,7 @@ export async function transcribeMedia(projectDir: string, items: { mediaId: stri
     const rawFile = jobItems[i]!.out;
     if (!done.includes(item.mediaId)) continue;
     const raw = JSON.parse(await readFile(rawFile, "utf8")) as Omit<Transcript, "silences">;
-    const final: Transcript = { ...raw, silences: silences[i] ?? [] };
+    const final = finalTranscript(raw, silences[i] ?? []);
     const target = transcriptPath(projectDir, item.mediaId);
     await writeFile(target + ".tmp", JSON.stringify(final), "utf8");
     await rm(target, { force: true });

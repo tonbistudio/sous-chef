@@ -36,7 +36,7 @@ work but are less tested.
   chain applied afterwards (the untouched recording is kept). Voiceovers split, move
   between lanes, and can be locked to the footage under them so they stay in sync when
   you add or cut footage before them.
-- **Export** with ffmpeg (NVENC when available), whole timeline or a range.
+- **Export** with ffmpeg (NVENC or Mac VideoToolbox when available), whole timeline or a range.
 - **Agent chat** inside the editor, with pasted pictures, and a **Library** shared
   across projects: templates of timeline pieces, the agent's notes on how you edit,
   and a project log.
