@@ -127,6 +127,7 @@ In the editor's Chat tab you can pick which Hermes profile the editor talks to.
 | --- | --- |
 | `SOUS_CHEF_HOME` | App home folder |
 | `SOUS_CHEF_PYTHON` | Python with WhisperX for transcription |
+| `SOUS_CHEF_LANGUAGE` | Spoken language of the footage, as a Whisper code (default `en`) |
 | `SOUS_CHEF_HERMES` | Hermes command (default `hermes`) |
 | `SOUS_CHEF_HYPERFRAMES` | HyperFrames command override |
 

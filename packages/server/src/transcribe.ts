@@ -13,6 +13,7 @@ export type { Transcript, Word } from "@sous-chef/core";
 interface Config {
   python?: string;
   hfHome?: string;
+  language?: string;
 }
 
 export function readConfig(): Config {
@@ -21,6 +22,17 @@ export function readConfig(): Config {
   } catch {
     return {};
   }
+}
+
+/**
+ * The spoken language of the footage, as a Whisper language code.
+ *
+ * WhisperX loads a per-language alignment model, so this has to be known before
+ * transcription starts rather than detected afterwards. Defaults to English to
+ * keep existing projects behaving exactly as before.
+ */
+export function transcriptionLanguage(): string {
+  return process.env.SOUS_CHEF_LANGUAGE || readConfig().language || "en";
 }
 
 /** The Python that has WhisperX installed, or null when transcription is not set up. */
@@ -134,7 +146,7 @@ export async function transcribeMedia(projectDir: string, items: { mediaId: stri
   }
 
   const jobFile = path.join(audioDir, `job-${handle.job.id}.json`);
-  await writeFile(jobFile, JSON.stringify({ items: jobItems, model: "large-v3-turbo", language: "en", hfHome: readConfig().hfHome }), "utf8");
+  await writeFile(jobFile, JSON.stringify({ items: jobItems, model: "large-v3-turbo", language: transcriptionLanguage(), hfHome: readConfig().hfHome }), "utf8");
   const done: string[] = [];
   const failed: Record<string, string> = {};
   // The server may itself have been started from another Python's environment; do not let that leak in.
